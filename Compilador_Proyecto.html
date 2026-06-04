@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Compilador en Español — Analizador Léxico &amp; Sintáctico</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1a1a1a;color:#ddd;font-family:monospace;font-size:13px;padding:12px}
+h2{font-size:14px;color:#fff;margin-bottom:8px;padding-bottom:4px;border-bottom:1px solid #333}
+h3{font-size:12px;color:#aaa;margin:10px 0 6px}
+
+/* DISEÑO DE PANELES */
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.flex-vertical{display:flex;flex-direction:column;gap:12px;margin-bottom:12px}
+
+.box{background:#222;border:1px solid #333;border-radius:4px;padding:10px}
+textarea{width:100%;background:#111;border:1px solid #444;color:#ddd;font-family:monospace;font-size:12px;padding:8px;border-radius:3px;resize:vertical}
+textarea:focus{outline:none;border-color:#666}
+button{padding:7px 14px;background:#444;color:#fff;border:1px solid #555;font-size:12px;cursor:pointer;border-radius:3px;margin-right:6px}
+button:hover{background:#555}
+button.primary{background:#2a5a2a;border-color:#3a7a3a}
+button.primary:hover{background:#3a6a3a}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.stat{background:#111;border:1px solid #333;padding:8px;text-align:center;border-radius:3px}
+.stat-n{font-size:20px;color:#4ade80}
+.stat-l{font-size:10px;color:#666;margin-top:2px}
+.tokens-wrap{max-height:130px;overflow-y:auto;padding:4px 0;line-height:1.9}
+.tk{display:inline-block;padding:1px 6px;border-radius:2px;font-size:11px;margin:1px}
+.tk-KEYWORD{background:#1c2a3a;color:#60a5fa}
+.tk-IDENTIFIER{background:#1a2a1a;color:#4ade80}
+.tk-NUMBER{background:#251a35;color:#a78bfa}
+.tk-FLOAT{background:#251a35;color:#c4b5fd}
+.tk-STRING{background:#2a2510;color:#fbbf24}
+.tk-OPERATOR{background:#2a1a1a;color:#f87171}
+.tk-DELIMITER{background:#152525;color:#2dd4bf}
+.tk-COMMENT{background:#202020;color:#666}
+.tk-INDENT{background:#1a1a2a;color:#818cf8}
+.tk-ERROR{background:#3a1010;color:#ef4444}
+table{width:100%;border-collapse:collapse;font-size:11px}
+th{background:#2a2a2a;color:#999;padding:5px 8px;text-align:left;border-bottom:1px solid #333;font-size:10px}
+td{padding:4px 8px;border-bottom:1px solid #2a2a2a}
+tr:hover td{background:#272727}
+.err-box{background:#2a1515;border-left:3px solid #e84040;padding:6px 8px;border-radius:0 3px 3px 0;margin-bottom:5px;font-size:11px;color:#f87171}
+.ok-box{background:#152515;border-left:3px solid #4ade80;padding:6px 8px;border-radius:0 3px 3px 0;font-size:11px;color:#4ade80}
+.steps-wrap{max-height:220px;overflow-y:auto}
+.steps-table th{position:sticky;top:0;z-index:1;background:#2a2a2a}
+.step-ok td{color:#ccc}
+.step-err td{color:#ef4444;background:#1a0808}
+.step-acc td{color:#4ade80;background:#0a1a0a;font-weight:bold}
+.bnf {background:#111;border:1px solid #333;padding:10px;border-radius:3px;font-size:11px;line-height:2}
+.bnf .nt{color:#60a5fa}.bnf .t{color:#fbbf24}.bnf .op{color:#555}
+svg text{font-family:monospace}
+#tree-wrap{overflow:auto;background:#111;border:1px solid #333;border-radius:3px;min-height:350px;cursor:grab}
+#tree-wrap:active{cursor:grabbing}
+</style>
+</head>
+<body>
+
+<div class="box" style="margin-bottom:12px">
+  <h2>Compilador en Español — Analizador Léxico &amp; Sintáctico</h2>
+  <div class="grid2">
+    <div>
+      <h3>Código fuente</h3>
+      <textarea id="code-input" rows="11" placeholder="# Escribe tu código aquí..."></textarea>
+      <div style="margin-top:6px">
+        <button class="primary" onclick="analyze()">▶ Analizar</button>
+        <button onclick="loadExample()">Ejemplo</button>
+        <button onclick="clearAll()">Limpiar</button>
+      </div>
+    </div>
+    <div>
+      <h3>Estadísticas</h3>
+      <div class="stats">
+        <div class="stat"><div class="stat-n" id="s-lines">0</div><div class="stat-l">Líneas</div></div>
+        <div class="stat"><div class="stat-n" id="s-tokens">0</div><div class="stat-l">Tokens</div></div>
+        <div class="stat"><div class="stat-n" id="s-idents">0</div><div class="stat-l">Identificadores</div></div>
+        <div class="stat"><div class="stat-n" id="s-errors" style="color:#f87171">0</div><div class="stat-l">Errores</div></div>
+      </div>
+      <h3>Errores léxicos</h3>
+      <div id="errors-panel"><div style="color:#555;font-size:11px">Sin errores.</div></div>
+      <h3 style="margin-top:8px">Referencia de palabras reservadas</h3>
+      <div style="font-size:10px;color:#888;line-height:1.9">
+        <span class="tk tk-KEYWORD">funcion</span> <span class="tk tk-KEYWORD">si</span> <span class="tk tk-KEYWORD">sino</span> <span class="tk tk-KEYWORD">mientras</span> <span class="tk tk-KEYWORD">para</span> <span class="tk tk-KEYWORD">retornar</span> <span class="tk tk-KEYWORD">Verdadero</span> <span class="tk tk-KEYWORD">Falso</span> <span class="tk tk-KEYWORD">Nulo</span> <span class="tk tk-KEYWORD">imprimir</span> <span class="tk tk-KEYWORD">y</span> <span class="tk tk-KEYWORD">o</span> <span class="tk tk-KEYWORD">no</span> <span class="tk tk-KEYWORD">en</span> <span class="tk tk-KEYWORD">clase</span> <span class="tk tk-KEYWORD">pasar</span> <span class="tk tk-KEYWORD">romper</span> <span class="tk tk-KEYWORD">continuar</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="grid2" style="margin-bottom:12px">
+  <div class="box">
+    <h2>Tabla de tokens</h2>
+    <div style="max-height:220px;overflow-y:auto">
+      <table>
+        <thead><tr><th>#</th><th>Lexema</th><th>Tipo</th><th>Línea</th><th>Col</th></tr></thead>
+        <tbody id="tokens-body"><tr><td colspan="5" style="color:#555">Ejecuta el análisis primero.</td></tr></tbody>
+      </table>
+    </div>
+    <h3 style="margin-top:10px">Vista compacta</h3>
+    <div class="tokens-wrap" id="tokens-area"><span style="color:#555">—</span></div>
+  </div>
+  <div class="box">
+    <h2>Tabla de símbolos</h2>
+    <div style="max-height:170px;overflow-y:auto">
+      <table><thead><tr><th>#</th><th>Lexema</th><th>Tipo</th><th>Líneas</th></tr></thead>
+      <tbody id="sym-body"><tr><td colspan="4" style="color:#555">—</td></tr></tbody></table>
+    </div>
+  </div>
+</div>
+
+<div class="flex-vertical">
+  <div class="box">
+    <h2>Análisis LL1 — Pasos</h2>
+    <div id="syn-status" style="margin-bottom:6px"></div>
+    <div class="steps-wrap">
+      <table class="steps-table">
+        <thead><tr><th>#</th><th>Tope pila</th><th>Entrada</th><th>Acción</th></tr></thead>
+        <tbody id="steps-body"><tr><td colspan="4" style="color:#555">—</td></tr></tbody>
+      </table>
+    </div>
+    <h3 style="margin-top:10px">Errores sintácticos</h3>
+    <div id="syn-errors"><div style="color:#555;font-size:11px">—</div></div>
+  </div>
+  
+  <div class="box">
+    <h2>Árbol sintáctico <span style="font-size:10px;color:#555;font-weight:normal">— Derivación real LL(1)</span></h2>
+    <div style="margin-bottom:6px;display:flex;gap:8px;align-items:center;font-size:11px;color:#888">
+      <span>Profundidad máx:</span>
+      <select id="tree-depth" onchange="redrawTree()" style="background:#222;border:1px solid #444;color:#ccc;padding:2px 6px;font-size:11px;border-radius:3px">
+        <option value="4">4 niveles</option>
+        <option value="5">5 niveles</option>
+        <option value="6">6 niveles</option>
+        <option value="7" selected>7 niveles</option>
+        <option value="10">10 niveles (completo)</option>
+      </select>
+      <span style="color:#555">| Arrastra o usa scroll para mover el árbol (Ajuste dinámico de nodos activado)</span>
+    </div>
+    <div id="tree-wrap">
+      <svg id="tree-svg" width="100%" height="350"></svg>
+    </div>
+  </div>
+</div>
+
+<div class="flex-vertical">
+  <div class="box">
+    <h2>Conjuntos FIRST / FOLLOW</h2>
+    <div style="overflow-x:auto">
+      <table><thead><tr><th>No Terminal</th><th>FIRST</th><th>FOLLOW</th></tr></thead>
+      <tbody id="ff-body"></tbody></table>
+    </div>
+  </div>
+  
+  <div class="box">
+    <h2>Tabla LL(1)</h2>
+    <div style="overflow-x:auto;max-height:350px;overflow-y:auto">
+      <table id="ll1-tbl"></table>
+    </div>
+  </div>
+</div>
+
+<div class="box" style="margin-bottom:12px">
+  <h2>Gramática BNF — Lenguaje en Español</h2>
+  <div class="grid2">
+    <div class="bnf">
+      <div><span class="nt">&lt;programa&gt;</span> <span class="op">::=</span> <span class="nt">&lt;sentencia&gt;</span> <span class="nt">&lt;programa&gt;</span> <span class="op">|</span> <span class="t">ε</span></div>
+      <div><span class="nt">&lt;sentencia&gt;</span> <span class="op">::=</span> <span class="nt">&lt;asignacion&gt;</span> <span class="op">|</span> <span class="nt">&lt;si_stmt&gt;</span> <span class="op">|</span> <span class="nt">&lt;mientras_stmt&gt;</span> <span class="op">|</span> <span class="nt">&lt;funcion_def&gt;</span> <span class="op">|</span> <span class="nt">&lt;retornar_stmt&gt;</span></div>
+      <div><span class="nt">&lt;asignacion&gt;</span> <span class="op">::=</span> <span class="t">IDENTIFICADOR</span> <span class="t">=</span> <span class="nt">&lt;expresion&gt;</span></div>
+      <div><span class="nt">&lt;si_stmt&gt;</span> <span class="op">::=</span> <span class="t">si</span> <span class="nt">&lt;expresion&gt;</span> <span class="t">:</span> <span class="nt">&lt;bloque&gt;</span> <span class="nt">&lt;sino_parte&gt;</span></div>
+      <div><span class="nt">&lt;sino_parte&gt;</span> <span class="op">::=</span> <span class="t">sino</span> <span class="t">:</span> <span class="nt">&lt;bloque&gt;</span> <span class="op">|</span> <span class="t">ε</span></div>
+      <div><span class="nt">&lt;mientras_stmt&gt;</span> <span class="op">::=</span> <span class="t">mientras</span> <span class="nt">&lt;expresion&gt;</span> <span class="t">:</span> <span class="nt">&lt;bloque&gt;</span></div>
+    </div>
+    <div class="bnf">
+      <div><span class="nt">&lt;funcion_def&gt;</span> <span class="op">::=</span> <span class="t">funcion</span> <span class="t">IDENTIFICADOR</span> <span class="t">(</span> <span class="nt">&lt;params&gt;</span> <span class="t">)</span> <span class="t">:</span> <span class="nt">&lt;bloque&gt;</span></div>
+      <div><span class="nt">&lt;params&gt;</span> <span class="op">::=</span> <span class="t">IDENTIFICADOR</span> <span class="nt">&lt;params_resto&gt;</span> <span class="op">|</span> <span class="t">ε</span></div>
+      <div><span class="nt">&lt;params_resto&gt;</span> <span class="op">::=</span> <span class="t">,</span> <span class="t">IDENTIFICADOR</span> <span class="nt">&lt;params_resto&gt;</span> <span class="op">|</span> <span class="t">ε</span></div>
+      <div><span class="nt">&lt;expresion&gt;</span> <span class="op">::=</span> <span class="nt">&lt;termino&gt;</span> <span class="nt">&lt;expr_resto&gt;</span></div>
+      <div><span class="nt">&lt;expr_resto&gt;</span> <span class="op">::=</span> <span class="t">op</span> <span class="nt">&lt;termino&gt;</span> <span class="nt">&lt;expr_resto&gt;</span> <span class="op">|</span> <span class="t">ε</span></div>
+      <div><span class="nt">&lt;termino&gt;</span> <span class="op">::=</span> <span class="t">IDENTIFICADOR</span> <span class="op">|</span> <span class="t">NUMERO</span> <span class="op">|</span> <span class="t">DECIMAL</span> <span class="op">|</span> <span class="t">CADENA</span> <span class="op">|</span> <span class="t">(</span> <span class="nt">&lt;expresion&gt;</span> <span class="t">)</span></div>
+      <div><span class="nt">&lt;bloque&gt;</span> <span class="op">::=</span> <span class="t">INDENT</span> <span class="nt">&lt;sentencia&gt;</span> <span class="nt">&lt;bloque_resto&gt;</span></div>
+      <div><span class="nt">&lt;retornar_stmt&gt;</span> <span class="op">::=</span> <span class="t">retornar</span> <span class="nt">&lt;expresion&gt;</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="box" style="margin-bottom:12px">
+  <h2>Expresiones Regulares por Categoría Léxica</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="font-size:12px; padding:8px">Categoría</th>
+        <th style="font-size:12px; padding:8px">Expresión Regular</th>
+        <th style="font-size:12px; padding:8px">Ejemplo</th>
+      </tr>
+    </thead>
+    <tbody style="font-size:13px;">
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-KEYWORD" style="font-size:12px;">PALABRA RESERVADA</span></td>
+        <td style="color: #aaa; font-family:monospace; font-size:12px; padding:8px;">\b(si|sino|mientras|para|funcion|retornar|clase|imprimir|pasar|romper|continuar|y|o|no|en|Verdadero|Falso|Nulo)\b</td>
+        <td style="color:#60a5fa; padding:8px;">si, funcion, mientras</td>
+      </tr>
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-FLOAT" style="font-size:12px;">DECIMAL</span></td>
+        <td style="color:#aaa; font-family:monospace; font-size:12px; padding:8px;">\d+\.\d+</td>
+        <td style="color:#c4b5fd; padding:8px;">3.14, 2.0</td>
+      </tr>
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-NUMBER" style="font-size:12px;">NUMERO</span></td>
+        <td style="color:#aaa; font-family:monospace; font-size:12px; padding:8px;">\d+</td>
+        <td style="color:#a78bfa; padding:8px;">42, 100</td>
+      </tr>
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-STRING" style="font-size:12px;">CADENA</span></td>
+        <td style="color:#aaa; font-family:monospace; font-size:12px; padding:8px;">"[^"]*" | '[^']*'</td>
+        <td style="color:#fbbf24; padding:8px;">"hola"</td>
+      </tr>
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-OPERATOR" style="font-size:12px;">OPERADOR</span></td>
+        <td style="color:#aaa; font-family:monospace; font-size:12px; padding:8px;">==|!=|&lt;=|&gt;=|//|\*\*|\+=|-=|\*=|/=|[+\-*\/&lt;&gt;=!%]</td>
+        <td style="color:#f87171; padding:8px;">+, ==, **</td>
+      </tr>
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-DELIMITER" style="font-size:12px;">DELIMITADOR</span></td>
+        <td style="color:#aaa; font-family:monospace; font-size:12px; padding:8px;">[()[\]{},;:.]</td>
+        <td style="color:#2dd4bf; padding:8px;">( ) : ,</td>
+      </tr>
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-IDENTIFIER" style="font-size:12px;">IDENTIFICADOR</span></td>
+        <td style="color:#aaa; font-family:monospace; font-size:12px; padding:8px;">[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ_][a-zA-ZáéíóúüñÁÉÍÓÚÜÑ0-9_]*</td>
+        <td style="color:#4ade80; padding:8px;">x, mi_var, número</td>
+      </tr>
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-COMMENT" style="font-size:12px;">COMENTARIO</span></td>
+        <td style="color:#aaa; font-family:monospace; font-size:12px; padding:8px;">#[^\n]*</td>
+        <td style="color:#666; padding:8px;"># texto</td>
+      </tr>
+      <tr>
+        <td style="padding:8px;"><span class="tk tk-INDENT" style="font-size:12px;">SANGRÍA</span></td>
+        <td style="color:#aaa; font-family:monospace; font-size:12px; padding:8px;">^[ \t]+</td>
+        <td style="color:#818cf8; padding:8px;">····</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<script>
+const LETRAS = 'a-zA-ZáéíóúüñÁÉÍÓÚÜÑ';
+const KEYWORDS = new Set([
+  'si','sino','mientras','para','funcion','retornar','clase',
+  'imprimir','pasar','romper','continuar','y','o','no','en',
+  'Verdadero','Falso','Nulo'
+]);
+
+const TOKEN_RULES = [
+  {type:'COMMENT',   re:/^(#[^\n]*)/},
+  {type:'STRING',    re:/^("""[\s\S]*?"""|'''[\s\S]*?'''|"[^"]*"|'[^']*')/},
+  {type:'FLOAT',     re:/^(\d+\.\d+)/},
+  {type:'NUMBER',    re:/^(\d+)/},
+  {type:'OPERATOR',  re:/^(==|!=|<=|>=|\/\/|\*\*|\+=|-=|\*=|\/=|[+\-*\/<>=!%&|^~@])/},
+  {type:'DELIMITER', re:/^([()[\]{},;:.])/},
+  {type:'IDENTIFIER',re:new RegExp('^(['+LETRAS+'_]['+LETRAS+'0-9_]*)')},
+];
+
+let globalTokens = [];
+
+function tokenize(src){
+  const tokens=[], errors=[];
+  const lines = src.split('\n');
+  let lineNum = 1;
+  for(const line of lines){
+    const trimmed = line.trimStart();
+    if(!trimmed){lineNum++;continue;}
+    const indent = line.length - trimmed.length;
+    if(indent>0) tokens.push({type:'INDENT', val:' '.repeat(indent), line:lineNum, col:0});
+    let rem=trimmed, col=indent;
+    while(rem.length){
+      if(/^\s/.test(rem)){const sp=rem.match(/^\s+/)[0];rem=rem.slice(sp.length);col+=sp.length;continue;}
+      let matched=false;
+      for(const rule of TOKEN_RULES){
+        const m=rem.match(rule.re);
+        if(m){
+          let t={type:rule.type, val:m[1], line:lineNum, col};
+          if(t.type==='IDENTIFIER' && KEYWORDS.has(t.val)) t.type='KEYWORD';
+          tokens.push(t);
+          rem=rem.slice(m[1].length); col+=m[1].length; matched=true; break;
+        }
+      }
+      if(!matched){
+        errors.push({msg:`Token inválido: '${rem[0]}'`, line:lineNum, col, type:'Léxico'});
+        tokens.push({type:'ERROR', val:rem[0], line:lineNum, col});
+        rem=rem.slice(1); col++;
+      }
+    }
+    lineNum++;
+  }
+  return {tokens, errors};
+}
+
+function buildSymbolTable(tokens){
+  const map={};
+  for(const t of tokens){
+    if(['IDENTIFIER','KEYWORD','NUMBER','FLOAT','STRING'].includes(t.type)){
+      const k=t.type+'|'+t.val;
+      if(!map[k]) map[k]={name:t.val, type:t.type, lines:[]};
+      if(!map[k].lines.includes(t.line)) map[k].lines.push(t.line);
+    }
+  }
+  return Object.values(map);
+}
+
+function escHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function analyze(){
+  const src=document.getElementById('code-input').value;
+  if(!src.trim()){alert('Ingresa código primero');return;}
+  
+  // 1. Fase Léxica (Tokenizador)
+  const {tokens, errors}=tokenize(src);
+  globalTokens=tokens;
+  
+  const lines=src.split('\n').filter(l=>l.trim()).length;
+  const idents=[...new Set(tokens.filter(t=>t.type==='IDENTIFIER').map(t=>t.val))].length;
+  document.getElementById('s-lines').textContent=lines;
+  document.getElementById('s-tokens').textContent=tokens.length;
+  document.getElementById('s-idents').textContent=idents;
+
+  document.getElementById('tokens-body').innerHTML=
+    tokens.map((t,i)=>`<tr>
+      <td style="color:#555">${i+1}</td>
+      <td style="color:#ddd">${escHtml(t.val)}</td>
+      <td><span class="tk tk-${t.type}">${t.type}</span></td>
+      <td style="color:#888">${t.line}</td>
+      <td style="color:#888">${t.col}</td>
+    </tr>`).join('');
+
+  document.getElementById('tokens-area').innerHTML=
+    tokens.map(t=>`<span class="tk tk-${t.type}" title="Línea ${t.line}, col ${t.col}">${escHtml(t.val)}</span>`).join('');
+
+  const sym=buildSymbolTable(tokens);
+  document.getElementById('sym-body').innerHTML=
+    sym.map((s,i)=>`<tr><td style="color:#555">${i+1}</td><td style="color:#4ade80">${escHtml(s.name)}</td><td><span class="tk tk-${s.type}">${s.type}</span></td><td style="color:#888">${s.lines.join(', ')}</td></tr>`).join('');
+
+  document.getElementById('errors-panel').innerHTML = errors.length===0
+    ? `<div class="ok-box"> Sin errores léxicos. ${tokens.length} tokens generados.</div>`
+    : errors.map(e=>`<div class="err-box">Error ${e.type} — Línea <strong>${e.line}</strong>, col ${e.col}: ${e.msg}</div>`).join('');
+
+  // 2. Fase Sintáctica 
+  const synErrors = runSyntax(tokens) || [];
+  drawTree(tokens);
+
+  // 3. Suma Matemática de Errores
+  const totalErrores = errors.length + synErrors.length;
+
+  // 4. Actualizamos marcador superior
+  const errEl = document.getElementById('s-errors');
+  errEl.textContent = totalErrores;
+  errEl.style.color = totalErrores > 0 ? '#f87171' : '#4ade80';
+}
+
+function termOf(t){
+  if(!t||t.type==='$') return '$';
+  if(t.type==='KEYWORD')   return t.val;
+  if(t.type==='OPERATOR' && t.val==='=') return '=';
+  if(t.type==='OPERATOR')  return 'OP';
+  if(t.type==='DELIMITER') return t.val;
+  return t.type;
+}
+
+const TABLE={
+  programa:{
+    'si':['sentencia','programa'],'mientras':['sentencia','programa'],
+    'funcion':['sentencia','programa'],'retornar':['sentencia','programa'],
+    'IDENTIFIER':['sentencia','programa'],
+    'NUMBER':['sentencia','programa'],'FLOAT':['sentencia','programa'],
+    'STRING':['sentencia','programa'],'$':null
+  },
+  sentencia:{
+    'si':['si_stmt'],'mientras':['mientras_stmt'],'funcion':['funcion_def'],
+    'retornar':['retornar_stmt'],'IDENTIFIER':['asignacion']
+  },
+  si_stmt:{'si':['si','expresion',':','bloque','sino_parte']},
+  sino_parte:{
+    'sino':['sino',':','bloque'], '$':null,'IDENTIFIER':null,'si':null,'mientras':null,'funcion':null,'retornar':null,'INDENT':null
+  },
+  mientras_stmt:{'mientras':['mientras','expresion',':','bloque']},
+  funcion_def:{'funcion':['funcion','IDENTIFIER','(','params',')',':','bloque']},
+  retornar_stmt:{'retornar':['retornar','expresion']},
+  asignacion:{'IDENTIFIER':['IDENTIFIER','=','expresion']},
+  params:{
+    'IDENTIFIER':['IDENTIFIER','params_resto'], ')':null
+  },
+  params_resto:{
+    ',': [',','IDENTIFIER','params_resto'], ')': null
+  },
+  expresion:{
+    'IDENTIFIER':['termino','expr_resto'],'NUMBER':['termino','expr_resto'],
+    'FLOAT':['termino','expr_resto'],'STRING':['termino','expr_resto'],
+    '(':['termino','expr_resto'],'Verdadero':['termino','expr_resto'],
+    'Falso':['termino','expr_resto'],'Nulo':['termino','expr_resto']
+  },
+  expr_resto:{
+    'OP':['OP','termino','expr_resto'],
+    ':':null,')':null,',':null,'$':null,
+    'IDENTIFIER':null,'si':null,'mientras':null,'funcion':null,'retornar':null,'INDENT':null,
+    'NUMBER':null,'FLOAT':null,'STRING':null
+  },
+  termino:{
+    'IDENTIFIER':['IDENTIFIER','call_part'],
+    'NUMBER':['NUMBER'],'FLOAT':['FLOAT'],'STRING':['STRING'],
+    '(':['(','expresion',')'],
+    'Verdadero':['Verdadero'],'Falso':['Falso'],'Nulo':['Nulo']
+  },
+  call_part:{
+    '(':['(','args',')'],
+    ':':null,')':null,',':null,'$':null,'OP':null,
+    'IDENTIFIER':null,'si':null,'mientras':null,'funcion':null,'retornar':null,'INDENT':null,
+    'NUMBER':null,'FLOAT':null,'STRING':null
+  },
+  args:{
+    'IDENTIFIER':['expresion','args_resto'],'NUMBER':['expresion','args_resto'],
+    'FLOAT':['expresion','args_resto'],'STRING':['expresion','args_resto'],
+    '(':['expresion','args_resto'],')':null
+  },
+  args_resto:{',':[',','expresion','args_resto'],')':null},
+  bloque:{'INDENT':['INDENT','sentencia','bloque_resto']},
+  bloque_resto:{
+    'INDENT':['INDENT','sentencia','bloque_resto'],
+    '$':null,'sino':null,'si':null,'mientras':null,'funcion':null,'retornar':null,'IDENTIFIER':null
+  }
+};
+const NT_SET=new Set(Object.keys(TABLE));
+
+function runSyntax(tokens){
+  const filtered=tokens.filter(t=>t.type!=='COMMENT');
+  filtered.push({type:'$',val:'$',line:-1});
+  const steps=[],synErrors=[];
+  const stack=['$','programa'];
+  let pos=0,limit=600;
+
+  while(stack.length && (limit--) > 0){
+    const top=stack[stack.length-1];
+    const cur=filtered[pos]||{type:'$',val:'$',line:-1};
+    const la=termOf(cur);
+
+    if(top==='$'&&la==='$'){
+      steps.push({top:'$',inp:'$',act:'ACEPTAR ',cls:'step-acc'}); break;
+    }
+    if(!NT_SET.has(top)){
+      const match=top===la||
+        (top==='IDENTIFIER'&&cur.type==='IDENTIFIER')||
+        (top==='NUMBER'&&cur.type==='NUMBER')||
+        (top==='FLOAT'&&cur.type==='FLOAT')||
+        (top==='STRING'&&cur.type==='STRING')||
+        (top==='OP'&&cur.type==='OPERATOR')||
+        (top==='='&&cur.type==='OPERATOR'&&cur.val==='=')||
+        (top==='INDENT'&&cur.type==='INDENT');
+      if(match){
+        steps.push({top,inp:cur.val,act:`match '${escHtml(cur.val)}'`,cls:'step-ok'});
+        stack.pop(); pos++;
+      } else {
+        steps.push({top,inp:cur.val,act:`Error: esperado '${top}', encontrado '${escHtml(cur.val)}'`,cls:'step-err'});
+        synErrors.push({msg:`Esperado '${top}', encontrado '${escHtml(cur.val)}'`,line:cur.line});
+        stack.pop();
+        pos++; 
+      }
+      continue;
+    }
+    const row=TABLE[top];
+    let prod=undefined;
+    if(row){
+      if(la in row) prod=row[la];
+      else if('OP' in row&&cur.type==='OPERATOR') prod=row['OP'];
+    }
+    
+    if(prod===null){
+      steps.push({top:`<${top}>`,inp:cur.val,act:`<${top}> → ε`,cls:'step-ok'});
+      stack.pop();
+    } else if(prod!==undefined){
+      steps.push({top:`<${top}>`,inp:cur.val,act:`<${top}> → ${prod.join(' ')}`,cls:'step-ok'});
+      stack.pop();
+      for(let i=prod.length-1;i>=0;i--) stack.push(prod[i]);
+    } else {
+      steps.push({top:`<${top}>`,inp:cur.val,act:`Error: '${la}' inesperado en <${top}>`,cls:'step-err'});
+      synErrors.push({msg:`Token inesperado '${escHtml(cur.val)}' en &lt;${top}&gt;`,line:cur.line});
+      stack.pop();
+      pos++;
+    }
+  }
+
+  document.getElementById('steps-body').innerHTML=steps.map((s,i)=>
+    `<tr class="${s.cls}"><td style="color:#555">${i+1}</td><td style="font-size:10px">${s.top}</td><td style="font-size:10px">${escHtml(String(s.inp))}</td><td style="font-size:10px">${s.act}</td></tr>`
+  ).join('');
+
+  const last=steps[steps.length-1];
+  document.getElementById('syn-status').innerHTML=(last&&last.act.includes('ACEPTAR'))
+    ?`<div class="ok-box"> Análisis sintáctico: ACEPTADO</div>`
+    :`<div class="err-box"> Análisis sintáctico: con errores (${synErrors.length})</div>`;
+
+  document.getElementById('syn-errors').innerHTML=synErrors.length===0
+    ?`<div class="ok-box"> Sin errores sintácticos.</div>`
+    :synErrors.map(e=>`<div class="err-box">Línea <strong>${e.line}</strong>: ${e.msg}</div>`).join('');
+
+  return synErrors;
+}
+
+function makeNode(label, isTerminal, tokenVal){
+  return { label, isTerminal, tokenVal: tokenVal||null, children:[], id:-1, x:0, y:0, w:0 };
+}
+
+function buildParseTree(tokens){
+  const filtered = tokens.filter(t=>t.type!=='COMMENT');
+  const tokensCopy = [...filtered];
+  if(tokensCopy.length === 0 || tokensCopy[tokensCopy.length-1].type !== '$') {
+    tokensCopy.push({type:'$', val:'$', line:-1});
+  }
+  
+  let pos = 0;
+  function cur(){ return tokensCopy[pos] || {type:'$', val:'$'}; }
+  function la(){ return termOf(cur()); }
+
+  const root = makeNode('programa', false);
+  const stack = [
+    {sym:'$', node:null},
+    {sym:'programa', node:root}
+  ];
+
+  let limit = 3000; 
+  
+  while(stack.length && limit-- > 0){
+    const top = stack[stack.length-1];
+    const topSym = top.sym;
+
+    if(topSym === '$' && la() === '$') break;
+
+    if(!NT_SET.has(topSym)){
+      const c = cur();
+      const laCur = la();
+      
+      const match =
+        topSym === laCur ||
+        (topSym==='IDENTIFIER' && c.type==='IDENTIFIER')||
+        (topSym==='NUMBER' && c.type==='NUMBER')||
+        (topSym==='FLOAT' && c.type==='FLOAT')||
+        (topSym==='STRING' && c.type==='STRING')||
+        (topSym==='OP' && c.type==='OPERATOR')||
+        (topSym==='=' && c.val==='=')|| 
+        (topSym==='INDENT' && c.type==='INDENT')||
+        (c.type==='KEYWORD' && topSym===c.val);
+
+      if(match){
+        if(top.node){ top.node.tokenVal = c.val; }
+        pos++;
+      } else {
+        if(top.node) { top.node.tokenVal = `ERROR:${c.val}`; }
+      }
+      stack.pop();
+      continue;
+    }
+
+    const row = TABLE[topSym];
+    let prod = undefined;
+    if(row){
+      const laCur = la();
+      if(laCur in row) prod = row[laCur];
+      else if('OP' in row && cur().type==='OPERATOR') prod = row['OP'];
+    }
+
+    if(prod === null){
+      if(top.node){
+        const eps = makeNode('ε', true);
+        top.node.children.push(eps);
+      }
+      stack.pop();
+    } else if(prod !== undefined){
+      if(top.node){
+        const childNodes = prod.map(sym=>{
+          const isT = !NT_SET.has(sym);
+          const n = makeNode(sym, isT);
+          top.node.children.push(n);
+          return {sym, node:n};
+        });
+        stack.pop();
+        for(let i=childNodes.length-1; i>=0; i--) stack.push(childNodes[i]);
+      } else {
+        stack.pop();
+        for(let i=prod.length-1; i>=0; i--) stack.push({sym:prod[i], node:null});
+      }
+    } else {
+      stack.pop();
+    }
+  }
+  return root;
+}
+
+const LEVEL_H = 75; 
+const H_PAD   = 16; 
+
+let _nodeId = 0;
+function assignIds(node){
+  node.id = _nodeId++;
+  for(const c of node.children) assignIds(c);
+}
+
+function getNodeText(node) {
+  if (node.tokenVal) { return `${node.label}:${node.tokenVal}`; }
+  if (node.label === 'IDENTIFIER') return 'ID';
+  if (node.label === 'NUMBER') return 'NUM';
+  if (node.label === 'FLOAT') return 'DEC';
+  if (node.label === 'STRING') return 'STR';
+  return node.label;
+}
+
+function calculateNodeWidth(node) {
+  const text = getNodeText(node);
+  return Math.max(65, text.length * 7.5 + 18); 
+}
+
+function subtreeWidth(node){
+  const selfW = calculateNodeWidth(node) + H_PAD;
+  if(node.children.length === 0){ return selfW; }
+  const childrenW = node.children.reduce((s,c)=> s + subtreeWidth(c), 0);
+  return Math.max(selfW, childrenW);
+}
+
+function assignPositions(node, xCenter, depth, maxDepth){
+  if(depth > maxDepth) return;
+  node.x = xCenter;
+  node.y = depth * LEVEL_H + 40;
+  node.w = calculateNodeWidth(node); 
+
+  if(node.children.length === 0) return;
+
+  const totalW = subtreeWidth(node);
+  let cx = xCenter - totalW / 2;
+  for(const c of node.children){
+    const cw = subtreeWidth(c);
+    assignPositions(c, cx + cw / 2, depth + 1, maxDepth);
+    cx += cw;
+  }
+}
+
+function collectNodes(node, arr, depth, maxDepth){
+  if(depth > maxDepth) return;
+  arr.push(node);
+  for(const c of node.children) collectNodes(c, arr, depth+1, maxDepth);
+}
+
+function collectEdges(node, arr, depth, maxDepth){
+  if(depth >= maxDepth) return;
+  for(const c of node.children){
+    arr.push([node, c]);
+    collectEdges(c, arr, depth+1, maxDepth);
+  }
+}
+
+function drawTree(tokens){
+  const wrap = document.getElementById('tree-wrap');
+  const svg  = document.getElementById('tree-svg');
+  const filtered = tokens.filter(t=>t.type!=='COMMENT');
+  if(!filtered.length){ svg.innerHTML=''; return; }
+
+  _nodeId = 0;
+  const root = buildParseTree(tokens);
+  assignIds(root);
+
+  const depthSel = document.getElementById('tree-depth');
+  const MAX_DEPTH = depthSel ? parseInt(depthSel.value) : 7;
+  
+  const totalW = Math.max(1000, subtreeWidth(root) + 120);
+  assignPositions(root, totalW/2, 0, MAX_DEPTH);
+
+  const allNodes=[], allEdges=[];
+  collectNodes(root, allNodes, 0, MAX_DEPTH);
+  collectEdges(root, allEdges, 0, MAX_DEPTH);
+
+  if(!allNodes.length) return;
+  const maxY = allNodes.reduce((m,n)=>Math.max(m,n.y),0) + 40;
+  svg.setAttribute('viewBox',`0 0 ${totalW} ${maxY}`);
+  svg.setAttribute('width', totalW);
+  svg.setAttribute('height', maxY);
+
+  function nodeColor(n){
+    if(n.label==='ε') return {stroke:'#555',fill:'#111',text:'#555'};
+    if(n.isTerminal){
+      const kw = ['si','sino','mientras','funcion','retornar','para','imprimir','clase','pasar','romper','continuar','y','o','no','en','Verdadero','Falso','Nulo'];
+      if(kw.includes(n.label)||kw.includes(n.tokenVal)) return {stroke:'#60a5fa',fill:'#0d1f3c',text:'#93c5fd'};
+      if(['IDENTIFIER'].includes(n.label)) return {stroke:'#4ade80',fill:'#0a1f0a',text:'#86efac'};
+      if(['NUMBER','FLOAT'].includes(n.label)) return {stroke:'#a78bfa',fill:'#1a0f35',text:'#c4b5fd'};
+      if(['STRING'].includes(n.label)) return {stroke:'#fbbf24',fill:'#2a1f00',text:'#fde68a'};
+      if(['OP','='].includes(n.label)||n.label.match(/^[+\-*\/<>=!%]+$/)) return {stroke:'#f87171',fill:'#2a0a0a',text:'#fca5a5'};
+      return {stroke:'#2dd4bf',fill:'#0a2020',text:'#5eead4'};
+    }
+    const ntColors = {
+      programa:      {stroke:'#22c55e',fill:'#052e16',text:'#4ade80'},
+      sentencia:     {stroke:'#f59e0b',fill:'#1c1003',text:'#fcd34d'},
+      si_stmt:       {stroke:'#fb923c',fill:'#1c0a00',text:'#fdba74'},
+      sino_parte:    {stroke:'#94a3b8',fill:'#111827',text:'#cbd5e1'},
+      mientras_stmt: {stroke:'#38bdf8',fill:'#082f49',text:'#7dd3fc'},
+      funcion_def:   {stroke:'#818cf8',fill:'#1e1b4b',text:'#a5b4fc'},
+      retornar_stmt: {stroke:'#e879f9',fill:'#2d1b69',text:'#f0abfc'},
+      asignacion:    {stroke:'#f87171',fill:'#2a0a0a',text:'#fca5a5'},
+      expresion:     {stroke:'#34d399',fill:'#022c22',text:'#a7f3d0'},
+      expr_resto:    {stroke:'#6b7280',fill:'#1f2937',text:'#d1d5db'},
+      termino:       {stroke:'#a855f7',fill:'#2e1065',text:'#e9d5ff'},
+      call_part:     {stroke:'#14b8a6',fill:'#042f2e',text:'#99f6e4'},
+      args:          {stroke:'#f43f5e',fill:'#4c0519',text:'#fecdd3'},
+      args_resto:    {stroke:'#9ca3af',fill:'#374151',text:'#f3f4f6'},
+      bloque:        {stroke:'#fb7185',fill:'#4c0519',text:'#ffe4e6'},
+      bloque_resto:  {stroke:'#d1d5db',fill:'#111827',text:'#9ca3af'},
+      params:        {stroke:'#fb7185',fill:'#3c0d12',text:'#fecdd3'},
+      params_resto:  {stroke:'#9ca3af',fill:'#1f2937',text:'#e5e7eb'}
+    };
+    return ntColors[n.label] || {stroke:'#888',fill:'#222',text:'#eee'};
+  }
+
+  let html = '';
+  for(const [p,c] of allEdges){
+    html += `<line x1="${p.x}" y1="${p.y}" x2="${c.x}" y2="${c.y}" stroke="#444" stroke-width="1.5" />`;
+  }
+  for(const n of allNodes){
+    const col = nodeColor(n);
+    const labelText = getNodeText(n);
+    const rx = n.isTerminal ? 6 : 3;
+    html += `<g transform="translate(${n.x - n.w/2},${n.y - 12})">
+      <rect width="${n.w}" height="24" rx="${rx}" fill="${col.fill}" stroke="${col.stroke}" stroke-width="1.5"/>
+      <text x="${n.w/2}" y="15" fill="${col.text}" font-size="10" text-anchor="middle" font-weight="${n.isTerminal?'bold':'normal'}">${escHtml(labelText)}</text>
+    </g>`;
+  }
+  svg.innerHTML = html;
+}
+
+function redrawTree(){
+  if(globalTokens.length) drawTree(globalTokens);
+}
+
+function loadExample(){
+  document.getElementById('code-input').value = 
+`## Ejemplo de código en el lenguaje definido ##
+
+funcion potencia(base, exp):
+    resultado = base ** exp
+    retornar resultado
+
+x = 5
+valor_y = 2.0
+nombre = "Hola"
+
+# Comentario: El analizador ignora las líneas con #
+si x > 3:
+    z = potencia(x, 2)
+    total = z + valor_y
+
+mientras x < 20:
+    x = x + 1`;
+  analyze();
+}
+
+function clearAll(){
+  document.getElementById('code-input').value = '';
+  document.getElementById('s-lines').textContent = '0';
+  document.getElementById('s-tokens').textContent = '0';
+  document.getElementById('s-idents').textContent = '0';
+  document.getElementById('s-errors').textContent = '0';
+  document.getElementById('tokens-body').innerHTML = '<tr><td colspan="5" style="color:#555">Ejecuta el análisis primero.</td></tr>';
+  document.getElementById('tokens-area').innerHTML = '<span style="color:#555">—</span>';
+  document.getElementById('sym-body').innerHTML = '<tr><td colspan="4" style="color:#555">—</td></tr>';
+  document.getElementById('errors-panel').innerHTML = '<div style="color:#555;font-size:11px">Sin errores.</div>';
+  document.getElementById('steps-body').innerHTML = '<tr><td colspan="4" style="color:#555">—</td></tr>';
+  document.getElementById('syn-status').innerHTML = '';
+  document.getElementById('syn-errors').innerHTML = '<div style="color:#555;font-size:11px">—</div>';
+  document.getElementById('tree-svg').innerHTML = '';
+  globalTokens = [];
+}
+
+window.onload = function() {
+  const ffData = [
+    {nt:'programa', f:'si mientras funcion retornar IDENTIFIER NUMBER FLOAT STRING ε', fo:'$'},
+    {nt:'sentencia', f:'si mientras funcion retornar IDENTIFIER', fo:'si mientras funcion retornar IDENTIFIER $ sino INDENT'},
+    {nt:'si_stmt', f:'si', fo:'si mientras funcion retornar IDENTIFIER $ sino INDENT'},
+    {nt:'sino_parte', f:'sino ε', fo:'si mientras funcion retornar IDENTIFIER $ sino INDENT'},
+    {nt:'mientras_stmt', f:'mientras', fo:'si mientras funcion retornar IDENTIFIER $ sino INDENT'},
+    {nt:'funcion_def', f:'funcion', fo:'si mientras funcion retornar IDENTIFIER $ sino INDENT'},
+    {nt:'retornar_stmt', f:'retornar', fo:'si mientras funcion retornar IDENTIFIER $ sino INDENT'},
+    {nt:'asignacion', f:'IDENTIFIER', fo:'si mientras funcion retornar IDENTIFIER $ sino INDENT'},
+    {nt:'params', f:'IDENTIFIER ε', fo:')'},
+    {nt:'params_resto', f:', ε', fo:')'},
+    {nt:'expresion', f:'IDENTIFIER NUMBER FLOAT STRING ( Verdadero Falso Nulo', fo:': ) , $ OP'},
+    {nt:'expr_resto', f:'OP ε', fo:': ) , $ si mientras funcion retornar IDENTIFIER INDENT NUMBER FLOAT STRING'},
+    {nt:'termino', f:'IDENTIFIER NUMBER FLOAT STRING ( Verdadero Falso Nulo', fo:': ) , $ OP'},
+    {nt:'call_part', f:'( ε', fo:': ) , $ OP si mientras funcion retornar INDENT NUMBER FLOAT STRING'},
+    {nt:'args', f:'IDENTIFIER NUMBER FLOAT STRING ( ε', fo:')'},
+    {nt:'args_resto', f:', ε', fo:')'},
+    {nt:'bloque', f:'INDENT', fo:'si mientras funcion retornar IDENTIFIER $ sino INDENT'},
+    {nt:'bloque_resto', f:'INDENT ε', fo:'$ sino si mientras funcion retornar IDENTIFIER'}
+  ];
+  
+  document.getElementById('ff-body').innerHTML = ffData.map(row=>
+    `<tr><td style="color:#60a5fa; font-weight:bold">&lt;${row.nt}&gt;</td><td style="color:#cbd5e1">${row.f}</td><td style="color:#94a3b8">${row.fo}</td></tr>`
+  ).join('');
+
+  const terminals = ['si','sino','mientras','funcion','retornar','IDENTIFIER','NUMBER','FLOAT','STRING','(',')',',',':','=','OP','INDENT','Verdadero','Falso','Nulo','$'];
+  let tableHtml = '<thead><tr><th>No Terminal</th>' + terminals.map(t=>`<th>${t}</th>`).join('') + '</tr></thead><tbody>';
+  
+  for(const nt in TABLE){
+    tableHtml += `<tr><td style="color:#60a5fa; font-weight:bold">&lt;${nt}&gt;</td>`;
+    for(const t of terminals){
+      const cleanT = t.trim();
+      let cell = '—'; // Símbolo limpio por defecto para errores de celda vacía
+      
+      if(TABLE[nt] && TABLE[nt][cleanT] === null) {
+        cell = 'ε';
+      } else if(TABLE[nt] && TABLE[nt][cleanT]) {
+        cell = TABLE[nt][cleanT].join(' ');
+      } else if(cleanT==='OP' && TABLE[nt] && TABLE[nt]['OP']) {
+        cell = TABLE[nt]['OP'].join(' ');
+      }
+      
+      tableHtml += `<td style="color:#aaa; font-size:10px">${cell}</td>`;
+    }
+    tableHtml += '</tr>';
+  }
+  tableHtml += '</tbody>';
+  document.getElementById('ll1-tbl').innerHTML = tableHtml;
+
+  loadExample();
+
+  const wrap = document.getElementById('tree-wrap');
+  let isDown = false, startX, startY, scrollLeft, scrollTop;
+  wrap.addEventListener('mousedown', (e) => {
+    isDown = true; wrap.style.cursor = 'grabbing';
+    startX = e.pageX - wrap.offsetLeft; startY = e.pageY - wrap.offsetTop;
+    scrollLeft = wrap.scrollLeft; scrollTop = wrap.scrollTop;
+  });
+  wrap.addEventListener('mouseleave', () => { isDown = false; wrap.style.cursor = 'grab'; });
+  wrap.addEventListener('mouseup', () => { isDown = false; wrap.style.cursor = 'grab'; });
+  wrap.addEventListener('mousemove', (e) => {
+    if(!isDown) return;
+    e.preventDefault();
+    const x = e.pageX - wrap.offsetLeft; const y = e.pageY - wrap.offsetTop;
+    wrap.scrollLeft = scrollLeft - (x - startX); wrap.scrollTop = scrollTop - (y - startY);
+  });
+};
+</script>
